@@ -2,156 +2,154 @@
 date_default_timezone_set('America/Sao_Paulo');
 $conn = new mysqli("127.0.0.1", "root", "", "controle_pockets");
 
-$filtro_pocket = $_GET['filtro_pocket'] ?? '';
-$data_inicio = $_GET['data_inicio'] ?? date('Y-m-d');
-$data_fim = $_GET['data_fim'] ?? date('Y-m-d');
+$data_selecionada = $_GET['data_filtro'] ?? date('Y-m-d');
+$filtro_usuario   = $_GET['f_usuario'] ?? '';
 
-// Query buscando detalhes da tabela principal
-$sql = "SELECT * FROM historico_custodia 
-        WHERE DATE(data_hora) BETWEEN '$data_inicio' AND '$data_fim'";
+// NOVOS PARÂMETROS DE ORDENAÇÃO
+$ordem = $_GET['ordem'] ?? 'usuario_nome'; // Padrão por nome
+$dir   = $_GET['dir'] ?? 'ASC';
 
-if ($filtro_pocket != '') { $sql .= " AND pocket_id = '$filtro_pocket'"; }
-$sql .= " ORDER BY data_hora DESC";
+$sql = "SELECT * FROM historico_custodia WHERE DATE(data_hora) = '$data_selecionada'";
+
+if (!empty($filtro_usuario)) {
+    $sql .= " AND usuario_nome LIKE '%" . $conn->real_escape_string($filtro_usuario) . "%'";
+}
+
+// APLICA A ORDEM ESCOLHIDA
+$sql .= " ORDER BY $ordem $dir";
 $res = $conn->query($sql);
+
+$registros_base = [];
+if ($res) {
+    while($row = $res->fetch_assoc()) { $registros_base[] = $row; }
+}
+
+$linhas_por_pagina = 18;
+$total_vazios = $linhas_por_pagina - count($registros_base);
+// Se houver mais de 18 registros, ele preenche até completar a próxima página cheia
+if (count($registros_base) > 0) {
+    $total_vazios = $linhas_por_pagina - (count($registros_base) % $linhas_por_pagina);
+    if ($total_vazios == $linhas_por_pagina) $total_vazios = 0;
+}
+
+if ($total_vazios > 0 && $total_vazios < $linhas_por_pagina) {
+    for ($i = 0; $i < $total_vazios; $i++) { $registros_base[] = ['vazio' => true]; }
+}
+
+$paginas = array_chunk($registros_base, $linhas_por_pagina);
+if(empty($paginas)) $paginas = [array_fill(0, 18, ['vazio' => true])];
 ?>
 <!DOCTYPE html>
 <html lang="pt-br">
 <head>
     <meta charset="UTF-8">
-    <title>ADM - Controle de Fluxo</title>
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; margin: 20px; color: #333; }
-        .container { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }
+        @page { size: A4 landscape; margin: 0.6cm; }
+        body { font-family: Arial, sans-serif; margin: 0; padding: 0; color: #000; font-size: 10px; }
+        .container { width: 100%; max-width: 1060px; margin: auto; padding: 5px; }
+        .header-print { display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #000; padding-bottom: 5px; margin-bottom: 8px; }
+        .header-print img { height: 35px; }
+        .header-info { text-align: right; line-height: 1.2; }
+        .header-info h2 { margin: 0; font-size: 14px; text-transform: uppercase; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        th { background: #f2f2f2; padding: 5px; font-size: 9px; border: 1px solid #000; text-transform: uppercase; }
+        td { border: 1px solid #000; height: 26px; vertical-align: middle; }
+        .cell-data { display: flex; align-items: center; justify-content: center; gap: 5px; }
+        .time-txt { font-weight: bold; font-size: 11px; }
+        .pk-label { font-size: 12.5px; color: #333; background: #f9f9f9; padding: 1px 3px; border: 0.5px solid #aaa; border-radius: 2px; }
+        .user-name { text-align: left; padding-left: 6px; font-weight: bold; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .assinatura-espaco { border-bottom: 1px solid #000; width: 110px; margin: 0 auto; height: 14px; }
+        .page-break { page-break-after: always; }
         
-        h2 { color: #1e293b; margin-bottom: 20px; display: flex; align-items: center; gap: 10px; }
-        
-        .filtros { display: flex; gap: 15px; margin-bottom: 25px; background: #ffffff; padding: 20px; border-radius: 10px; border: 1px solid #e2e8f0; align-items: flex-end; }
-        .filtros div { display: flex; flex-direction: column; gap: 5px; }
-        .filtros label { font-size: 12px; font-weight: bold; color: #64748b; }
-        .filtros input, .filtros select { padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; outline: none; }
-        
-        .legenda { display: flex; gap: 20px; margin-bottom: 15px; font-size: 13px; font-weight: 500; }
-        .legenda-item { display: flex; align-items: center; gap: 8px; }
-        .box-red { width: 15px; height: 15px; background: #ef4444; border-radius: 3px; }
+        /* Botões de Ordenação */
+        .btn-sort { text-decoration: none; color: #000; font-size: 10px; }
 
-        table { width: 100%; border-collapse: collapse; background: white; }
-        th { background: #f8fafc; color: #475569; padding: 15px; text-align: left; border-bottom: 2px solid #e2e8f0; font-size: 13px; }
-        td { padding: 14px; border-bottom: 1px solid #f1f5f9; font-size: 14px; }
-        
-        .badge { padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: bold; text-transform: uppercase; }
-        .badge-normal { background: #dcfce7; color: #166534; }
-        .badge-antecipada { background: #fee2e2; color: #991b1b; border: 1px solid #f87171; }
-        
-        .time-box { display: block; font-size: 13px; color: #1e293b; font-weight: 600; }
-        .time-label { display: block; font-size: 10px; color: #94a3b8; font-weight: normal; }
-
-        .btn { padding: 10px 20px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; transition: 0.2s; text-decoration: none; }
-        .btn-search { background: #3b82f6; color: white; }
-        .btn-excel { background: #10b981; color: white; }
+        @media print {
+            .no-print { display: none !important; }
+            th { background: #eee !important; -webkit-print-color-adjust: exact; }
+        }
     </style>
 </head>
 <body>
 
 <div class="container">
-    <h2>📊 Painel de Controle de Pockets</h2>
-
-    <div class="legenda">
-        <div class="legenda-item"><div class="box-red"></div> SAÍDA ANTECIPADA (LIBERADA COM SENHA ADM)</div>
+    <div class="header-print">
+        <img src="R.png" alt="Logo">
+        <div class="header-info">
+            <h2>Controle de Custódia de Pockets</h2>
+            <span>Data: <strong><?= date('d/m/Y', strtotime($data_selecionada)) ?></strong></span>
+        </div>
     </div>
 
-    <form method="GET" class="filtros">
-        <div>
-            <label>Equipamento</label>
-            <select name="filtro_pocket">
-                <option value="">Todos os Pockets</option>
-                <?php for($i=1; $i<=20; $i++): ?>
-                <option value="<?= $i ?>" <?= $filtro_pocket == $i ? 'selected' : '' ?>>Pocket <?= $i ?></option>
-                <?php endfor; ?>
-            </select>
-        </div>
-        <div>
-            <label>Data Início</label>
-            <input type="date" name="data_inicio" value="<?= $data_inicio ?>">
-        </div>
-        <div>
-            <label>Data Fim</label>
-            <input type="date" name="data_fim" value="<?= $data_fim ?>">
-        </div>
-        <button type="submit" class="btn btn-search">Atualizar Relatório</button>
-        <button type="button" onclick="exportarExcel()" class="btn btn-excel">Baixar Excel</button>
-    </form>
+    <div class="no-print" style="background:#eee; padding:10px; margin-bottom:10px; border-radius:4px;">
+        <form method="GET" style="display: flex; gap: 10px; align-items: center;">
+            <strong>Filtros:</strong>
+            <input type="date" name="data_filtro" value="<?= $data_selecionada ?>">
+            <input type="text" name="f_usuario" placeholder="Nome do usuário" value="<?= $filtro_usuario ?>">
+            
+            <input type="hidden" name="ordem" value="<?= $ordem ?>">
+            <input type="hidden" name="dir" value="<?= $dir ?>">
 
-    <table id="tabelaDados">
-        <thead>
-            <tr>
-                <th>Usuário / Patrimônio</th>
-                <th>Pocket</th>
-                <th>Retirada (Login)</th>
-                <th>Início Almoço</th>
-                <th>Volta Almoço</th>
-                <th>Devolução Final</th>
-            </tr>
-        </thead>
-        <tbody>
-            <?php while($row = $res->fetch_assoc()): 
-                $hora_saida = $row['data_saida'] ? date('H:i', strtotime($row['data_saida'])) : '';
-                $is_antecipada = ($row['data_saida'] && $hora_saida < '17:00');
-            ?>
-            <tr>
-                <td>
-                    <strong><?= htmlspecialchars($row['usuario_nome']) ?></strong><br>
-                    <small style="color: #64748b;">Pat: <?= $row['patrimonio'] ?></small>
-                </td>
-                <td><span class="badge" style="background:#e2e8f0; color:#475569">PK-<?= $row['pocket_id'] ?></span></td>
-                
-                <td>
-                    <span class="time-box"><?= date('H:i', strtotime($row['data_hora'])) ?></span>
-                    <span class="time-label"><?= date('d/m/y', strtotime($row['data_hora'])) ?></span>
-                </td>
+            <button type="submit">🔍 Filtrar</button>
+            
+            <span style="margin-left: 10px;">Ordenar por:</span>
+            <a href="?data_filtro=<?= $data_selecionada ?>&f_usuario=<?= $filtro_usuario ?>&ordem=usuario_nome&dir=ASC" style="font-size: 11px;">[ Nome A-Z ]</a>
+            <a href="?data_filtro=<?= $data_selecionada ?>&f_usuario=<?= $filtro_usuario ?>&ordem=data_hora&dir=ASC" style="font-size: 11px;">[ Hora 0-9 ]</a>
+            
+            <a href="monitor.php" style="margin-left:auto; background:#27ae60; color:white; padding:5px 10px; text-decoration:none; border-radius:4px; font-weight:bold;">📱 MONITOR MOBILE</a>
+            <button type="button" onclick="window.print()" style="background:#2c3e50; color:white; border:none; padding:5px 15px; border-radius:4px; cursor:pointer; font-weight:bold;">🖨️ IMPRIMIR</button>
+			<a href="cadastro.php" style="margin-right:auto; background:#f9f9f9; color:blue; padding:5px 12px; text-decoration:none; border-radius: 6px; font-weight:bold;">CADASTRO</a>
+        </form>
+    </div>
 
-                <td>
-                    <span class="time-box"><?= $row['inicio_almoco'] ? date('H:i', strtotime($row['inicio_almoco'])) : '--:--' ?></span>
-                </td>
+    <?php foreach($paginas as $index => $linhas): ?>
+      <div class="<?= ($index < count($paginas) - 1) ? 'page-break' : '' ?>">
+        <table>
+    <thead>
+        <tr>
+            <th width="200">Colaborador</th>
+            <th width="110" style="background: #f9f9f9;">Entrada</th>
+            <th width="110" style="background: #f0f0f0;">Almoço (S)</th>
+            <th width="110" style="background: #f9f9f9;">Almoço (V)</th>
+            <th width="110" style="background: #f0f0f0;">Saída Final</th>
+            <th>Assinatura do Colaborador</th>
+        </tr>
+    </thead>
+    <tbody>
+        <?php foreach($linhas as $reg): $is_v = isset($reg['vazio']); ?>
+        <tr>
+            <td class="user-name">
+                <?= !$is_v ? htmlspecialchars(substr($reg['usuario_nome'], 0, 35)) : '' ?>
+            </td>
+            
+            <?php 
+            $colunas = [
+                ['h' => $reg['data_hora'] ?? '', 'p' => $reg['pocket_id'] ?? '', 'bg' => '#f9f9f9'],
+                ['h' => $reg['inicio_almoco'] ?? '', 'p' => $reg['pocket_saida_almoco'] ?? '', 'bg' => '#f0f0f0'],
+                ['h' => $reg['fim_almoco'] ?? '', 'p' => $reg['pocket_volta_almoco'] ?? '', 'bg' => '#f9f9f9'],
+                ['h' => $reg['data_saida'] ?? '', 'p' => $reg['pocket_final'] ?? '', 'bg' => '#f0f0f0']
+            ];
 
-                <td>
-                    <span class="time-box"><?= $row['fim_almoco'] ? date('H:i', strtotime($row['fim_almoco'])) : '--:--' ?></span>
-                </td>
+            foreach($colunas as $col): ?>
+            <td style="background: <?= $col['bg'] ?>;">
+                <?php if(!$is_v && !empty($col['h'])): ?>
+                <div class="cell-data">
+                    <span class="time-txt"><?= date('H:i', strtotime($col['h'])) ?></span>
+                    <span class="pk-label">PKT-<?= $col['p'] ?: '??' ?></span>
+                </div>
+                <?php endif; ?>
+            </td>
+            <?php endforeach; ?>
 
-                <td>
-                    <?php if($row['data_saida']): ?>
-                        <span class="badge <?= $is_antecipada ? 'badge-antecipada' : 'badge-normal' ?>">
-                            <?= $is_antecipada ? '⚠ SAÍDA ANTECIPADA' : 'SAÍDA OK' ?>
-                        </span>
-                        <span class="time-box" style="<?= $is_antecipada ? 'color: #ef4444;' : '' ?>">
-                            <?= date('H:i', strtotime($row['data_saida'])) ?>
-                        </span>
-                    <?php else: ?>
-                        <span class="badge" style="background:#fef9c3; color:#854d0e;">EM USO</span>
-                    <?php endif; ?>
-                </td>
-            </tr>
-            <?php endwhile; ?>
-        </tbody>
-    </table>
+            <td><div class="assinatura-espaco"></div></td>
+        </tr>
+        <?php endforeach; ?>
+    </tbody>
+</table>
+        <div style="text-align: right; font-size: 9px;">Página <?= $index + 1 ?> de <?= count($paginas) ?></div>
+    </div>
+    <?php endforeach; ?>
 </div>
-
-<script>
-function exportarExcel() {
-    let tabela = document.getElementById("tabelaDados");
-    let rows = tabela.querySelectorAll("tr");
-    let csv = [];
-    for (let i = 0; i < rows.length; i++) {
-        let row = [], cols = rows[i].querySelectorAll("td, th");
-        for (let j = 0; j < cols.length; j++) row.push('"' + cols[j].innerText.replace(/\n/g, " ") + '"');
-        csv.push(row.join(";"));
-    }
-    let csvFile = new Blob(["\ufeff" + csv.join("\n")], {type: "text/csv;charset=utf-8;"});
-    let downloadLink = document.createElement("a");
-    downloadLink.download = "relatorio_pockets.csv";
-    downloadLink.href = window.URL.createObjectURL(csvFile);
-    downloadLink.click();
-}
-</script>
 
 </body>
 </html>
